@@ -1,14 +1,21 @@
-import hashlib, json, uuid
+import hashlib
+import json
+import sys
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
-import oracledb, requests
+import oracledb
+import requests
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ingest.config import get_db_config
 
 SOURCE = "open-meteo"
 URL = "https://api.open-meteo.com/v1/forecast"
 PARAMS = {"latitude": 48.85, "longitude": 2.35, "current": "temperature_2m,wind_speed_10m"}
-
-# Mêmes paramètres que la connexion SQL Developer "oracle-free-staging"
-DB = dict(user="staging", password="staging", dsn="localhost:1521/FREEPDB1")
 
 
 def fetch():
@@ -20,9 +27,10 @@ def fetch():
 
 def store(payload, run_id):
     """Insère le payload tel quel dans staging.meteo_raw. Ne crée aucune table."""
+    db = get_db_config()
     raw = json.dumps(payload, sort_keys=True)
     payload_hash = hashlib.sha256(raw.encode()).hexdigest()
-    with oracledb.connect(**DB) as conn:
+    with oracledb.connect(**db) as conn:
         with conn.cursor() as cur:          # en synchrone, on exécute via un curseur
             try:
                 cur.execute(
