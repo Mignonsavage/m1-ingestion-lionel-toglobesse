@@ -1,37 +1,20 @@
 import hashlib
 import json
-import os
-from pathlib import Path
+import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import oracledb
 import requests
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ingest.config import get_db_config
+
 SOURCE = "velib"
 URL = "https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole/station_status.json"
-
-
-def load_env(env_path: Path) -> None:
-    """Charge les variables du fichier .env dans os.environ si elles ne sont pas déjà définies."""
-    if not env_path.exists():
-        return
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip())
-
-
-def get_db_config() -> dict[str, str]:
-    """Construit la configuration Oracle depuis les variables d'environnement."""
-    load_env(Path(__file__).resolve().parent / ".env")
-    return {
-        "user": os.environ["DB_USER"],
-        "password": os.environ["DB_PASSWORD"],
-        "dsn": os.environ["DB_DSN"],
-    }
 
 
 def fetch() -> list[dict]:
