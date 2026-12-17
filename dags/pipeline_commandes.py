@@ -1,5 +1,6 @@
 """pipeline_commandes — orchestration quotidienne du pipeline TP 1-3 avec Airflow."""
 import logging
+from datetime import timedelta
 from pathlib import Path
 
 import pendulum
@@ -8,6 +9,31 @@ from airflow.sdk import Variable, dag, task
 
 log = logging.getLogger(__name__)
 DATA_DIR = Path("/opt/airflow/data/pipeline_commandes")
+ALERTES_LOG = Path("/opt/airflow/data/alertes.log")
+
+
+def alerte_echec(context: dict) -> None:
+    """Journalise l'échec définitif d'une tâche dans data/alertes.log après épuisement des retries."""
+    ti = context["task_instance"]
+    ligne = (
+        f"{pendulum.now('UTC').isoformat()} ECHEC dag={ti.dag_id} task={ti.task_id} "
+        f"run={context['run_id']} essai={ti.try_number} erreur={context.get('exception')!r}\n"
+    )
+    ALERTES_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with ALERTES_LOG.open("a", encoding="utf-8") as fh:
+        fh.write(ligne)
+    log.error(ligne.strip())
+
+
+default_args = {
+    "owner": "m1",
+    "retries": 3,
+    "retry_delay": timedelta(seconds=30),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": timedelta(minutes=10),
+    "execution_timeout": timedelta(minutes=10),
+    "on_failure_callback": alerte_echec,
+}
 
 
 @dag(
@@ -16,6 +42,9 @@ DATA_DIR = Path("/opt/airflow/data/pipeline_commandes")
     schedule="@daily",
     start_date=pendulum.datetime(2026, 11, 15, tz="UTC"),
     catchup=False,
+    max_active_runs=1,
+    dagrun_timeout=timedelta(hours=1),
+    default_args=default_args,
     tags=["m1", "tp4", "commandes"],
 )
 def pipeline_commandes():
@@ -29,6 +58,8 @@ def pipeline_commandes():
     def extraire_commandes(**context) -> str:
         from ingest.pg_commandes import extract_between_to_file
 
+        if Variable.get("simulate_failure", default="false").lower() == "true":
+            raise RuntimeError("Panne simulée (Variable simulate_failure=true)")
         cfg = Variable.get("commandes_config", deserialize_json=True)
         start, end = context["data_interval_start"], context["data_interval_end"]
         out = DATA_DIR / start.to_date_string() / "commandes.raw.json"
