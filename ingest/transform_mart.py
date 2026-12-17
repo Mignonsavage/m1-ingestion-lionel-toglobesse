@@ -94,7 +94,13 @@ def run(conn: Any) -> tuple[int, int, int]:
     return inserees, mises_a_jour, inchangees
 
 
-if __name__ == "__main__":
+def run_mart() -> dict[str, int]:
+    """Point d'entrée orchestrable pour calculer mart.ventes_par_jour."""
     with connect_mart() as conn:
         inserees, mises_a_jour, inchangees = run(conn)
-    print(f"mart ventes_par_jour : {inserees} insérées, {mises_a_jour} mises à jour, {inchangees} inchangées")
+    return {"inseres": inserees, "mises_a_jour": mises_a_jour, "inchangees": inchangees}
+
+
+if __name__ == "__main__":
+    res = run_mart()
+    print(f"mart ventes_par_jour : {res['inseres']} insérées, {res['mises_a_jour']} mises à jour, {res['inchangees']} inchangées")

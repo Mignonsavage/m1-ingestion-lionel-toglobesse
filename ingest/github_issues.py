@@ -1,8 +1,10 @@
+import json
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 if __package__ in (None, ""):
     ingest_dir = str(Path(__file__).resolve().parent)
@@ -26,6 +28,19 @@ def build_headers(token: str | None) -> dict[str, str]:
     return headers
 
 
+def build_url_with_since(base_url: str, since: datetime | str) -> str:
+    """Ajoute le paramètre ISO-8601 `since` à l'URL de départ GitHub."""
+    if isinstance(since, datetime):
+        dt = since
+    else:
+        dt = datetime.fromisoformat(str(since).replace("Z", "+00:00"))
+    dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    parsed = urlparse(base_url)
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    params["since"] = dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return urlunparse(parsed._replace(query=urlencode(params)))
+
+
 def fetch_page(url: str, headers: dict[str, str]) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """Récupère une page GitHub, l'URL suivante (Link next) et le quota restant."""
     resp = get_with_retry(url, headers=headers, timeout=15)
@@ -34,6 +49,53 @@ def fetch_page(url: str, headers: dict[str, str]) -> tuple[list[dict[str, Any]],
     next_url = next_link.get("url") if isinstance(next_link, dict) else None
     quota = resp.headers.get("X-RateLimit-Remaining")
     return items, next_url, quota
+
+
+def fetch_since(start_url: str, token: str | None, since: datetime | str) -> list[dict[str, Any]]:
+    """Récupère toutes les issues mises à jour depuis `since` en suivant toute la pagination."""
+    headers = build_headers(token)
+    next_url: str | None = build_url_with_since(start_url, since)
+    all_items: list[dict[str, Any]] = []
+
+    while next_url:
+        items, next_url, quota = fetch_page(next_url, headers)
+        all_items.extend(items)
+        print(f"github page : {len(items)} objets, quota={quota}")
+
+    return all_items
+
+
+def extract_since_to_file(
+    start_url: str,
+    since: datetime | str,
+    out_path: str | Path,
+    token: str | None = None,
+) -> str:
+    """Extrait les issues depuis `since` et écrit la liste brute sur disque."""
+    resolved_token = token if token is not None else get_github_config().get("token")
+    items = fetch_since(start_url, resolved_token, since)
+    dest = Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(items), encoding="utf-8")
+    return str(dest)
+
+
+def load_staging_from_file(raw_path: str | Path, endpoint: str, run_id: str) -> dict[str, int]:
+    """Charge un fichier JSON d'issues GitHub dans staging.github_issues_raw."""
+    items = json.loads(Path(raw_path).read_text(encoding="utf-8"))
+    if not items:
+        return {"inseres": 0, "doublons": 0}
+    with connect_oracle() as conn:
+        inserees, doublons = store_items(
+            conn,
+            table=TABLE,
+            source=SOURCE,
+            endpoint=endpoint,
+            items=items,
+            run_id=run_id,
+            id_field="id",
+        )
+    return {"inseres": inserees, "doublons": doublons}
 
 
 def run(conn: Any, start_url: str, token: str | None, run_id: str) -> tuple[int, int]:

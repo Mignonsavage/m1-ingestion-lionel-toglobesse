@@ -138,7 +138,13 @@ def run(conn: Any) -> tuple[int, int, int]:
     return inserees, mises_a_jour, inchangees
 
 
-if __name__ == "__main__":
+def run_integration() -> dict[str, int]:
+    """Point d'entrée orchestrable pour calculer integration.commandes."""
     with connect_integration() as conn:
         inserees, mises_a_jour, inchangees = run(conn)
-    print(f"integration commandes : {inserees} insérées, {mises_a_jour} mises à jour, {inchangees} inchangées")
+    return {"inseres": inserees, "mises_a_jour": mises_a_jour, "inchangees": inchangees}
+
+
+if __name__ == "__main__":
+    res = run_integration()
+    print(f"integration commandes : {res['inseres']} insérées, {res['mises_a_jour']} mises à jour, {res['inchangees']} inchangées")
