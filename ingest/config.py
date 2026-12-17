@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -72,3 +73,18 @@ def get_env_url(var_name: str) -> str:
     """Lit une URL d'API configurée dans .env sans valeur codée en dur."""
     load_env()
     return os.environ[var_name]
+
+
+def resolve_interval(context: dict) -> tuple[datetime, datetime]:
+    """Renvoie [start, end[ depuis le contexte Airflow, y compris si trigger manuel sans intervalle."""
+    start = context.get("data_interval_start")
+    end = context.get("data_interval_end")
+    if start is not None and end is not None and start < end:
+        return start, end
+    logical = context.get("logical_date")
+    if logical is not None:
+        day_start = logical.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        return day_start, day_start + timedelta(days=1)
+    ref = context["dag_run"].run_after.astimezone(timezone.utc)
+    end_dt = ref.replace(hour=0, minute=0, second=0, microsecond=0)
+    return end_dt - timedelta(days=1), end_dt
