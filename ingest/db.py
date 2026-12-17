@@ -18,6 +18,16 @@ def connect_mart() -> oracledb.Connection:
     return oracledb.connect(**get_schema_db_config("MART_DB_USER", "MART_DB_PASSWORD"))
 
 
+def check_oracle_ready() -> bool:
+    """Teste la disponibilité d'Oracle sans lever d'exception (pour le sensor Airflow)."""
+    try:
+        with connect_oracle() as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM dual")
+        return True
+    except oracledb.Error:
+        return False
+
+
 def get_checkpoint(conn: oracledb.Connection, connector: str) -> str | None:
     """Lit le dernier curseur enregistré pour un connecteur, ou None s'il est absent."""
     with conn.cursor() as cur:
