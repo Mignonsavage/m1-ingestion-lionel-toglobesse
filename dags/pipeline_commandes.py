@@ -56,22 +56,24 @@ def pipeline_commandes():
 
     @task
     def extraire_commandes(**context) -> str:
+        from ingest.config import resolve_interval
         from ingest.pg_commandes import extract_between_to_file
 
         if Variable.get("simulate_failure", default="false").lower() == "true":
             raise RuntimeError("Panne simulée (Variable simulate_failure=true)")
         cfg = Variable.get("commandes_config", deserialize_json=True)
-        start, end = context["data_interval_start"], context["data_interval_end"]
-        out = DATA_DIR / start.to_date_string() / "commandes.raw.json"
+        start, end = resolve_interval(context)
+        out = DATA_DIR / start.strftime("%Y-%m-%d") / "commandes.raw.json"
         return extract_between_to_file(start, end, out, statuts=cfg["pg_commandes"]["statuts"])
 
     @task
     def extraire_github(**context) -> str:
+        from ingest.config import resolve_interval
         from ingest.github_issues import extract_since_to_file
 
         cfg = Variable.get("commandes_config", deserialize_json=True)
-        start = context["data_interval_start"]
-        out = DATA_DIR / start.to_date_string() / "github.raw.json"
+        start, _ = resolve_interval(context)
+        out = DATA_DIR / start.strftime("%Y-%m-%d") / "github.raw.json"
         return extract_since_to_file(cfg["github_issues"]["url"], start, out)
 
     @task
@@ -114,11 +116,14 @@ def pipeline_commandes():
 
     @task(trigger_rule="none_failed_min_one_success")
     def rapport(total_cmd: dict, total_gh: dict, **context) -> None:
+        from ingest.config import resolve_interval
+
+        start, end = resolve_interval(context)
         log.info(
             "run=%s intervalle=[%s, %s[ commandes=%s github=%s",
             context["run_id"],
-            context["data_interval_start"],
-            context["data_interval_end"],
+            start.isoformat(),
+            end.isoformat(),
             total_cmd,
             total_gh,
         )

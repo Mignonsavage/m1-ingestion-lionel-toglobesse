@@ -1,9 +1,11 @@
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import responses
 
 from ingest import github_issues, pg_commandes
+from ingest.config import resolve_interval
 
 
 class FakePgCursor:
@@ -107,3 +109,21 @@ def test_validate_file_separe_valides_et_rejets(tmp_path):
     assert summary["n_rejects"] == 1
     assert len(json.loads(valid_path.read_text(encoding="utf-8"))) == 1
     assert len(json.loads(rejects_path.read_text(encoding="utf-8"))) == 1
+
+
+def test_resolve_interval_backfill_et_trigger_manuel():
+    s = datetime(2026, 12, 10, 0, 0, 0, tzinfo=timezone.utc)
+    e = datetime(2026, 12, 11, 0, 0, 0, tzinfo=timezone.utc)
+    assert resolve_interval({"data_interval_start": s, "data_interval_end": e}) == (s, e)
+
+    # Trigger manuel Airflow 3 avec intervalle nul (start == end) mais logical_date fourni
+    now_dt = datetime(2026, 12, 17, 15, 30, 0, tzinfo=timezone.utc)
+    logical = datetime(2026, 12, 15, 0, 0, 0, tzinfo=timezone.utc)
+    start_m, end_m = resolve_interval({
+        "data_interval_start": now_dt,
+        "data_interval_end": now_dt,
+        "logical_date": logical,
+        "dag_run": SimpleNamespace(run_after=now_dt),
+    })
+    assert start_m == datetime(2026, 12, 15, 0, 0, 0, tzinfo=timezone.utc)
+    assert end_m == datetime(2026, 12, 16, 0, 0, 0, tzinfo=timezone.utc)
