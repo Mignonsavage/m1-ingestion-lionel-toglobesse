@@ -10,6 +10,9 @@ ALLOWED_TABLES = frozenset({
     "github_issues_raw",
     "commandes_raw",
 })
+ALLOWED_REJECT_TABLES = frozenset({
+    "commandes_rejets",
+})
 
 
 def compute_payload_hash(payload: Any) -> tuple[str, str]:
@@ -62,3 +65,40 @@ def store_items(
     conn.commit()
 
     return inserees, doublons
+
+
+def store_rejets(
+    conn: Any,
+    table: str,
+    source: str,
+    endpoint: str,
+    rejets: list[dict[str, Any]],
+    run_id: str,
+) -> int:
+    """Enregistre les lignes rejetées avec leur motif dans staging.commandes_rejets."""
+    if table not in ALLOWED_REJECT_TABLES:
+        raise ValueError(f"Table de rejets non autorisée : {table}")
+    if not rejets:
+        return 0
+
+    inserted = 0
+    with conn.cursor() as cur:
+        for rej in rejets:
+            raw, _ = compute_payload_hash(rej["item"])
+            cur.execute(
+                f"INSERT INTO {table} "
+                "(source, endpoint, external_id, run_id, reason, payload) "
+                "VALUES (:1, :2, :3, :4, :5, :6)",
+                [
+                    source,
+                    endpoint,
+                    rej.get("external_id"),
+                    run_id,
+                    str(rej["reason"])[:500],
+                    raw,
+                ],
+            )
+            inserted += 1
+    conn.commit()
+
+    return inserted
