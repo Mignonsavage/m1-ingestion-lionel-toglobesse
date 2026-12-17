@@ -1,23 +1,24 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 
 def load_env(env_path: Path | None = None) -> None:
-    """Charge les variables d'un fichier .env dans os.environ si elles ne sont pas déjà définies."""
-    candidates = [env_path] if env_path is not None else [
+    """Charge les variables d'environnement depuis le fichier .env via python-dotenv."""
+    if env_path is not None:
+        if env_path.exists():
+            load_dotenv(dotenv_path=env_path, override=False)
+        return
+
+    candidates = [
         Path(__file__).resolve().parent.parent / ".env",
         Path(__file__).resolve().parent / ".env",
     ]
     for path in candidates:
-        if not path.exists():
-            continue
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip())
-        break
+        if path.exists():
+            load_dotenv(dotenv_path=path, override=False)
+            break
 
 
 def get_db_config() -> dict[str, str]:
@@ -28,3 +29,36 @@ def get_db_config() -> dict[str, str]:
         "password": os.environ["DB_PASSWORD"],
         "dsn": os.environ["DB_DSN"],
     }
+
+
+def get_pg_dsn() -> str:
+    """Renvoie la chaîne de connexion PostgreSQL depuis PG_DSN."""
+    load_env()
+    return os.environ["PG_DSN"]
+
+
+def get_s3_config() -> dict[str, str]:
+    """Construit la configuration MinIO / S3 depuis les variables d'environnement."""
+    load_env()
+    return {
+        "endpoint_url": os.environ["S3_ENDPOINT"],
+        "access_key": os.environ["S3_ACCESS_KEY"],
+        "secret_key": os.environ["S3_SECRET_KEY"],
+        "bucket": os.environ["S3_BUCKET"],
+    }
+
+
+def get_github_config() -> dict[str, str | None]:
+    """Renvoie l'URL de départ et le token éventuel pour l'API GitHub."""
+    load_env()
+    token = os.getenv("GITHUB_TOKEN") or None
+    return {
+        "url": os.environ["GITHUB_API_URL"],
+        "token": token,
+    }
+
+
+def get_env_url(var_name: str) -> str:
+    """Lit une URL d'API configurée dans .env sans valeur codée en dur."""
+    load_env()
+    return os.environ[var_name]
