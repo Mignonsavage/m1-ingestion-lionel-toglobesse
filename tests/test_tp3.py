@@ -1,5 +1,10 @@
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+
 import oracledb
 
+from ingest import transform_integration
 from ingest.pg_commandes import ingest_batch_with_validation
 from ingest.validate import partition_commandes, validate_commande
 
@@ -110,3 +115,121 @@ def test_rejets_avant_staging_et_conservation():
     assert (ins, dup, nb_rej) == (1, 0, 2)
     assert len(conn.state["raw_rows"]) == 1
     assert len(conn.state["rejets"]) == 2
+
+
+class FakeIntegrationCursor:
+    def __init__(self, state: dict) -> None:
+        self.state = state
+        self._rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
+
+    def execute(self, sql: str, params=None) -> None:
+        params = params or []
+        upper = " ".join(sql.split()).upper()
+
+        if "FROM STAGING.COMMANDES_RAW" in upper:
+            self._rows = list(self.state["staging_rows"])
+            return
+
+        if upper.startswith("SELECT COMMANDE_ID, SOURCE_PAYLOAD_HASH FROM COMMANDES"):
+            self._rows = [
+                (cid, rec["source_payload_hash"])
+                for cid, rec in self.state["integration"].items()
+            ]
+            return
+
+        if upper.startswith("INSERT INTO COMMANDES"):
+            cid = params[0]
+            if cid in self.state["integration"]:
+                raise oracledb.IntegrityError("ORA-00001: unique constraint violated")
+            self.state["integration"][cid] = {
+                "commande_id": cid,
+                "client_id": params[1],
+                "statut": params[2],
+                "montant": params[3],
+                "created_at": params[4],
+                "updated_at": params[5],
+                "source_payload_hash": params[6],
+            }
+            return
+
+        if upper.startswith("UPDATE COMMANDES"):
+            cid = params[6]
+            self.state["integration"][cid].update(
+                {
+                    "client_id": params[0],
+                    "statut": params[1],
+                    "montant": params[2],
+                    "created_at": params[3],
+                    "updated_at": params[4],
+                    "source_payload_hash": params[5],
+                }
+            )
+            return
+
+        raise AssertionError(f"Requête SQL inattendue : {sql}")
+
+    def fetchall(self):
+        return self._rows
+
+
+class FakeIntegrationConnection:
+    def __init__(self, staging_rows: list[tuple]) -> None:
+        self.state = {"staging_rows": staging_rows, "integration": {}}
+        self.commits = 0
+
+    def cursor(self) -> FakeIntegrationCursor:
+        return FakeIntegrationCursor(self.state)
+
+    def commit(self) -> None:
+        self.commits += 1
+
+
+def test_integration_deduplication_et_idempotence():
+    t0 = datetime(2026, 12, 17, 8, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 12, 17, 9, 0, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
+
+    staging_rows = [
+        (
+            1,
+            json.dumps({
+                "id": 42,
+                "client_id": 7,
+                "statut": "payee",
+                "montant": "50.00",
+                "created_at": t0.isoformat(),
+                "updated_at": t1.isoformat(),
+            }),
+            "hash-v1",
+            t1,
+        ),
+        (
+            2,
+            json.dumps({
+                "id": 42,
+                "client_id": 7,
+                "statut": "expediee",
+                "montant": "50.00",
+                "created_at": t0.isoformat(),
+                "updated_at": t2.isoformat(),
+            }),
+            "hash-v2",
+            t2,
+        ),
+    ]
+
+    conn = FakeIntegrationConnection(staging_rows)
+    ins1, upd1, unc1 = transform_integration.run(conn)
+    assert (ins1, upd1, unc1) == (1, 0, 0)
+    assert conn.state["integration"][42]["statut"] == "expediee"
+    assert conn.state["integration"][42]["montant"] == Decimal("50.00")
+
+    # Deuxième lancement immédiat : rien ne change
+    ins2, upd2, unc2 = transform_integration.run(conn)
+    assert (ins2, upd2, unc2) == (0, 0, 1)
