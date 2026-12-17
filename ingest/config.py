@@ -22,11 +22,21 @@ def load_env(env_path: Path | None = None) -> None:
 
 
 def get_db_config() -> dict[str, str]:
-    """Construit la configuration Oracle depuis les variables d'environnement."""
+    """Construit la configuration Oracle staging depuis les variables d'environnement."""
     load_env()
     return {
         "user": os.environ["DB_USER"],
         "password": os.environ["DB_PASSWORD"],
+        "dsn": os.environ["DB_DSN"],
+    }
+
+
+def get_schema_db_config(user_var: str, password_var: str) -> dict[str, str]:
+    """Construit la configuration Oracle d'un schéma cible (integration ou mart) depuis .env."""
+    load_env()
+    return {
+        "user": os.environ[user_var],
+        "password": os.environ[password_var],
         "dsn": os.environ["DB_DSN"],
     }
 

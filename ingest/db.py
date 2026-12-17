@@ -1,11 +1,16 @@
 import oracledb
 
-from ingest.config import get_db_config
+from ingest.config import get_db_config, get_schema_db_config
 
 
 def connect_oracle() -> oracledb.Connection:
-    """Ouvre une connexion Oracle avec les paramètres lus depuis .env."""
+    """Ouvre une connexion Oracle staging avec les paramètres lus depuis .env."""
     return oracledb.connect(**get_db_config())
+
+
+def connect_integration() -> oracledb.Connection:
+    """Ouvre une connexion Oracle sur le schéma integration."""
+    return oracledb.connect(**get_schema_db_config("INT_DB_USER", "INT_DB_PASSWORD"))
 
 
 def get_checkpoint(conn: oracledb.Connection, connector: str) -> str | None:
