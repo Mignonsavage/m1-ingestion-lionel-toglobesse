@@ -1,10 +1,10 @@
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import oracledb
 
-from ingest import transform_integration
+from ingest import transform_integration, transform_mart
 from ingest.pg_commandes import ingest_batch_with_validation
 from ingest.validate import partition_commandes, validate_commande
 
@@ -233,3 +233,82 @@ def test_integration_deduplication_et_idempotence():
     # Deuxième lancement immédiat : rien ne change
     ins2, upd2, unc2 = transform_integration.run(conn)
     assert (ins2, upd2, unc2) == (0, 0, 1)
+
+
+class FakeMartCursor:
+    def __init__(self, state: dict) -> None:
+        self.state = state
+        self._rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
+
+    def execute(self, sql: str, params=None) -> None:
+        params = params or []
+        upper = " ".join(sql.split()).upper()
+
+        if "FROM INTEGRATION.COMMANDES" in upper:
+            self._rows = list(self.state["agg_rows"])
+            return
+
+        if upper.startswith("SELECT JOUR, NB_COMMANDES"):
+            self._rows = [
+                (jour, vals[0], vals[1], vals[2])
+                for jour, vals in self.state["mart"].items()
+            ]
+            return
+
+        if upper.startswith("INSERT INTO VENTES_PAR_JOUR"):
+            jour = params[0]
+            self.state["mart"][jour] = (params[1], params[2], params[3])
+            return
+
+        if upper.startswith("UPDATE VENTES_PAR_JOUR"):
+            jour = params[3]
+            self.state["mart"][jour] = (params[0], params[1], params[2])
+            return
+
+        raise AssertionError(f"Requête SQL inattendue : {sql}")
+
+    def fetchall(self):
+        return self._rows
+
+
+class FakeMartConnection:
+    def __init__(self, agg_rows: list[tuple]) -> None:
+        self.state = {"agg_rows": agg_rows, "mart": {}}
+        self.commits = 0
+
+    def cursor(self) -> FakeMartCursor:
+        return FakeMartCursor(self.state)
+
+    def commit(self) -> None:
+        self.commits += 1
+
+
+def test_mart_calcul_et_idempotence():
+    d1 = date(2026, 12, 16)
+    d2 = date(2026, 12, 17)
+    agg = [
+        (d1, 50, Decimal("5000.00"), Decimal("100.00")),
+        (d2, 10, Decimal("1200.00"), Decimal("120.00")),
+    ]
+    conn = FakeMartConnection(agg)
+
+    ins1, upd1, unc1 = transform_mart.run(conn)
+    assert (ins1, upd1, unc1) == (2, 0, 0)
+
+    # Deuxième lancement : rien ne change
+    ins2, upd2, unc2 = transform_mart.run(conn)
+    assert (ins2, upd2, unc2) == (0, 0, 2)
+
+    # Une mise à jour sur d2 ne met à jour que d2
+    conn.state["agg_rows"] = [
+        (d1, 50, Decimal("5000.00"), Decimal("100.00")),
+        (d2, 11, Decimal("1350.00"), Decimal("122.73")),
+    ]
+    ins3, upd3, unc3 = transform_mart.run(conn)
+    assert (ins3, upd3, unc3) == (0, 1, 1)

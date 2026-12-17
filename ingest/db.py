@@ -13,6 +13,11 @@ def connect_integration() -> oracledb.Connection:
     return oracledb.connect(**get_schema_db_config("INT_DB_USER", "INT_DB_PASSWORD"))
 
 
+def connect_mart() -> oracledb.Connection:
+    """Ouvre une connexion Oracle sur le schéma mart."""
+    return oracledb.connect(**get_schema_db_config("MART_DB_USER", "MART_DB_PASSWORD"))
+
+
 def get_checkpoint(conn: oracledb.Connection, connector: str) -> str | None:
     """Lit le dernier curseur enregistré pour un connecteur, ou None s'il est absent."""
     with conn.cursor() as cur:
